@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080d14">
+<title>CarVision AI</title>
+<style>
+:root{color-scheme:dark;--bg:#080d14;--panel:#111b28;--line:#29394c;--blue:#3188e8;--muted:#9aabba}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f8fc;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh}
+main{max-width:560px;margin:auto;padding:calc(14px + env(safe-area-inset-top)) 16px calc(22px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;gap:10px;margin:8px 0 18px}.logo{width:42px;height:42px;border-radius:13px;background:#17385c;display:grid;place-items:center;font-size:23px}.name{font-size:18px;font-weight:800}.tag{font-size:9px;color:#77b8ff;letter-spacing:1.5px;margin-top:3px;font-weight:800}
+.camera-wrap{position:relative;background:#101925;border:1px solid var(--line);border-radius:20px;overflow:hidden;aspect-ratio:3/4;max-height:68vh;display:grid;place-items:center}
+video{width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+.placeholder{padding:28px;text-align:center;color:var(--muted);font-size:14px;line-height:1.5;z-index:1}
+.camera-wrap.live .placeholder{display:none}
+.scan{width:100%;border:0;border-radius:15px;padding:17px;margin-top:13px;background:linear-gradient(135deg,#2787ef,#1556a7);color:white;font-size:17px;font-weight:800}
+.scan:disabled{opacity:.5}
+.status{color:var(--muted);font-size:12px;line-height:1.5;text-align:center;min-height:36px;padding:10px 4px}
+.result{display:none;background:var(--panel);border:1px solid var(--line);border-radius:17px;padding:16px;margin-top:12px}.result.show{display:block}
+.kicker{font-size:10px;color:#83bdff;letter-spacing:1.4px;font-weight:800}.vehicle{font-size:23px;font-weight:800;margin:7px 0 13px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.item{background:#0b131e;padding:12px;border-radius:11px;border:1px solid #26364a}.item span{display:block;font-size:11px;color:var(--muted);margin-bottom:5px}.item strong{font-size:14px}
+.note{font-size:11px;color:var(--muted);line-height:1.5;margin:12px 0 0}
+.secondary{width:100%;border:1px solid #35465b;background:#172333;color:#eaf3ff;border-radius:12px;padding:13px;margin-top:9px;font-weight:700}
+footer{text-align:center;color:#718196;font-size:10px;margin-top:18px}
+</style>
+</head>
+<body>
+<main>
+<header><div class="logo">🚘</div><div><div class="name">CarVision AI</div><div class="tag">PERSONAL CAR SCANNER</div></div></header>
+<div class="camera-wrap" id="cameraWrap">
+  <video id="camera" autoplay muted playsinline></video>
+  <div class="placeholder" id="placeholder">Starting camera…<br><br>Allow camera access when your iPhone asks.</div>
+</div>
+<button class="scan" id="scan" disabled>Scan car</button>
+<div class="status" id="status" role="status">Requesting camera permission…</div>
+<section class="result" id="result">
+  <div class="kicker">SCAN RESULT</div>
+  <div class="vehicle" id="vehicle">Vehicle</div>
+  <div class="grid">
+    <div class="item"><span>Estimated year</span><strong id="year">—</strong></div>
+    <div class="item"><span>Generation / trim</span><strong id="trim">—</strong></div>
+    <div class="item"><span>Fuel / body</span><strong id="fuel">—</strong></div>
+    <div class="item"><span>Estimated UK value</span><strong id="price">—</strong></div>
+  </div>
+  <p class="note" id="explanation"></p>
+</section>
+<button class="secondary" id="switch" hidden>Switch camera</button>
+<canvas id="capture" hidden></canvas>
+<footer>Camera starts after you grant permission. Photos are only sent to the AI endpoint you configure.</footer>
+</main>
+<script>
+const video=document.getElementById('camera'),wrap=document.getElementById('cameraWrap');
+const scan=document.getElementById('scan'),statusEl=document.getElementById('status');
+const canvas=document.getElementById('capture');
+const AI_ENDPOINT=''; // Add your secure HTTPS backend URL here. Never put an AI API key in this file.
+let stream=null,facing='environment',starting=false;
+async function startCamera(){
+ if(starting)return;starting=true;scan.disabled=true;
+ try{
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing}},audio:false});
+  video.srcObject=stream;await video.play();wrap.classList.add('live');
+  scan.disabled=false;statusEl.textContent='Camera ready. Point it at a car and tap Scan car.';
+  document.getElementById('switch').hidden=false;
+ }catch(err){
+  wrap.classList.remove('live');
+  statusEl.textContent=location.protocol==='file:'?'Open this app from a secure HTTPS website to use the camera. A local Files preview cannot access the camera reliably.':'Camera unavailable. Allow camera access in Safari settings and reload the app.';
+  document.getElementById('placeholder').innerHTML='Camera access is needed.<br><br>Allow camera permission, then reload this page.';
+ }finally{starting=false}
+}
+scan.addEventListener('click',async()=>{
+ if(!stream||!video.videoWidth){statusEl.textContent='Camera is not ready yet.';return}
+ scan.disabled=true;statusEl.textContent='Taking photo…';
+ canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+ canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+ const photo=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.88));
+ if(!photo){statusEl.textContent='Could not capture photo. Try again.';scan.disabled=false;return}
+ if(!AI_ENDPOINT){
+  statusEl.textContent='Photo captured. AI identification is not connected yet, so no car details or price have been guessed.';
+  scan.disabled=false;return;
+ }
+ statusEl.textContent='Analysing car…';
+ try{
+  const form=new FormData();form.append('image',photo,'car.jpg');
+  const response=await fetch(AI_ENDPOINT,{method:'POST',body:form});
+  if(!response.ok)throw new Error('AI service error. Please try again.');
+  const d=await response.json();
+  document.getElementById('vehicle').textContent=[d.make,d.model].filter(Boolean).join(' ')||'Unidentified vehicle';
+  document.getElementById('year').textContent=d.estimated_year??'Uncertain';
+  document.getElementById('trim').textContent=d.generation_or_trim??'Unknown';
+  document.getElementById('fuel').textContent=[d.fuel_type,d.body_style].filter(Boolean).join(' / ')||'Unknown';
+  document.getElementById('price').textContent=d.price_range_gbp||'Unavailable';
+  document.getElementById('explanation').textContent=(d.explanation||'')+' Estimates can be uncertain; confirm year, mileage, condition and specification before relying on a valuation.';
+  document.getElementById('result').classList.add('show');
+  statusEl.textContent='Scan complete.';
+ }catch(e){statusEl.textContent=e.message||'Could not analyse the photo.'}
+ finally{scan.disabled=false}
+});
+document.getElementById('switch').addEventListener('click',()=>{facing=facing==='environment'?'user':'environment';startCamera()});
+if(!navigator.mediaDevices?.getUserMedia){
+ statusEl.textContent='This browser does not support camera access here. Open the app in Safari over HTTPS.';
+ document.getElementById('placeholder').textContent='Camera access requires Safari and a secure HTTPS address.';
+}else{startCamera()}
+</script>
+</body>
+</html>
